@@ -29,7 +29,9 @@ type EstadoHistorial = {
 type Pedido = {
   id: string; folio: string; fabrica: string; estado: string
   fecha_pedido: string; fecha_compromiso: string | null; fecha_entregado: string | null
+  fecha_confirmada_fabrica: string | null
   notas: string | null
+  correo_enviado_at: string | null
   clientes: { nombre: string } | null
   lineas_pedido: LineaPedido[]
 }
@@ -71,6 +73,9 @@ export default function PedidoDetalle() {
   const [editingFecha, setEditingFecha]     = useState(false)
   const [fechaInput, setFechaInput]         = useState('')
   const [savingFecha, setSavingFecha]       = useState(false)
+  // Envío correo producción
+  const [enviandoCorreo, setEnviandoCorreo] = useState(false)
+  const [correoMsg, setCorreoMsg]           = useState('')
   // Nueva línea
   const [addingLinea, setAddingLinea]       = useState(false)
   const [nuevaLinea, setNuevaLinea]         = useState({ tela: '', variante: '', metros: '', precio: '' })
@@ -279,6 +284,24 @@ export default function PedidoDetalle() {
     load()
   }
 
+  async function enviarCorreo() {
+    setEnviandoCorreo(true)
+    setCorreoMsg('')
+    const res = await fetch('/api/enviar-orden', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ pedidoId: id }),
+    })
+    const data = await res.json()
+    if (!res.ok) {
+      setCorreoMsg('Error: ' + (data.error ?? 'No se pudo enviar'))
+    } else {
+      setCorreoMsg('Correo enviado a: ' + (data.destinatarios as string[]).join(', '))
+      load()
+    }
+    setEnviandoCorreo(false)
+  }
+
   if (loading) return <div style={{ textAlign:'center', padding:80, color:'var(--text3)' }}>Cargando...</div>
   if (!pedido)  return <div style={{ textAlign:'center', padding:80, color:'var(--text3)' }}>Pedido no encontrado</div>
 
@@ -387,6 +410,43 @@ export default function PedidoDetalle() {
               </div>
             )}
           </div>
+        </div>
+
+        {/* Fecha confirmada por fábrica */}
+        {pedido.fecha_confirmada_fabrica && (
+          <div style={{ marginTop:10, padding:'8px 12px', background:'rgba(96,165,250,0.08)', border:'1px solid rgba(96,165,250,0.25)', borderRadius:8, display:'inline-flex', alignItems:'center', gap:8, fontSize:13 }}>
+            <span style={{ color:'#60a5fa', fontWeight:700 }}>📬 Fábrica confirma:</span>
+            <span style={{ color:'var(--text)', fontWeight:600 }}>
+              {format(new Date(pedido.fecha_confirmada_fabrica + 'T12:00:00'), 'dd MMM yyyy', { locale: es })}
+            </span>
+            {pedido.fecha_compromiso && pedido.fecha_confirmada_fabrica > pedido.fecha_compromiso && (
+              <span style={{ fontSize:11, color:'var(--red)', background:'rgba(255,80,80,0.1)', borderRadius:4, padding:'2px 6px', fontWeight:600 }}>⚠ Llega tarde</span>
+            )}
+            {pedido.fecha_compromiso && pedido.fecha_confirmada_fabrica <= pedido.fecha_compromiso && (
+              <span style={{ fontSize:11, color:'var(--accent)', background:'rgba(62,207,142,0.1)', borderRadius:4, padding:'2px 6px', fontWeight:600 }}>✓ A tiempo</span>
+            )}
+          </div>
+        )}
+
+        {/* Botón enviar a producción */}
+        <div style={{ marginTop:12, display:'flex', alignItems:'center', gap:10, flexWrap:'wrap' }}>
+          <button
+            onClick={enviarCorreo}
+            disabled={enviandoCorreo}
+            style={{ background:'var(--surface2)', border:'1px solid var(--border2)', color:'var(--text)', borderRadius:8, padding:'8px 14px', fontSize:13, fontWeight:600, cursor:enviandoCorreo?'not-allowed':'pointer', opacity:enviandoCorreo?0.6:1, display:'flex', alignItems:'center', gap:6 }}
+          >
+            {enviandoCorreo ? '⏳ Enviando...' : '📧 Enviar orden a producción'}
+          </button>
+          {pedido.correo_enviado_at && !correoMsg && (
+            <span style={{ fontSize:12, color:'var(--text3)' }}>
+              Enviado {format(new Date(pedido.correo_enviado_at), 'dd MMM yyyy HH:mm', { locale: es })}
+            </span>
+          )}
+          {correoMsg && (
+            <span style={{ fontSize:12, color: correoMsg.startsWith('Error') ? 'var(--red)' : 'var(--accent)' }}>
+              {correoMsg}
+            </span>
+          )}
         </div>
 
         {pedido.notas && (

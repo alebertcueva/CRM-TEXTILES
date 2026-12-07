@@ -42,6 +42,8 @@ export default function NuevoPedidoPage() {
   const [creandoCliente, setCreandoCliente] = useState(false)
   const [savingCliente, setSavingCliente] = useState(false)
   const [telaVarianteMap, setTelaVarianteMap] = useState<Record<string, string[]>>({})
+  // preciosMap[clienteId][tela][varianteNorm] = precio
+  const [preciosMap, setPreciosMap] = useState<Record<string, Record<string, Record<string, number>>>>({})
   const [form, setForm] = useState({
     folioMode: 'auto' as 'auto' | 'manual',
     folioManual: '',
@@ -53,20 +55,30 @@ export default function NuevoPedidoPage() {
 
   useEffect(() => {
     supabase.from('clientes').select('id,nombre').order('nombre').then(({ data }) => setClientes(data ?? []))
-    supabase.from('lineas_pedido').select('tela,variante').then(({ data }) => {
+    supabase.from('lineas_pedido').select('tela,variante,precio,pedidos(cliente_id)').gt('precio', 0).then(({ data }) => {
       const telaCount: Record<string, number> = {}
       const varCount: Record<string, Record<string, number>> = {}
-      ;(data ?? []).forEach((l: { tela: string; variante: string | null }) => {
+      const pm: Record<string, Record<string, Record<string, number>>> = {}
+      ;(data ?? []).forEach((l: any) => {
         if (!l.tela) return
+        // frecuencia para autocomplete
         telaCount[l.tela] = (telaCount[l.tela] ?? 0) + 1
         if (!varCount[l.tela]) varCount[l.tela] = {}
         if (l.variante) varCount[l.tela][l.variante] = (varCount[l.tela][l.variante] ?? 0) + 1
+        // mapa de precios por cliente
+        const cid = l.pedidos?.cliente_id
+        if (!cid || !l.precio) return
+        if (!pm[cid]) pm[cid] = {}
+        if (!pm[cid][l.tela]) pm[cid][l.tela] = {}
+        const vNorm = l.variante && /^est/i.test(l.variante.trim()) ? 'Estampado' : (l.variante ?? '')
+        pm[cid][l.tela][vNorm] = l.precio  // último = más reciente
       })
       const sorted = Object.keys(telaCount).sort((a, b) => telaCount[b] - telaCount[a])
       setTelaVarianteMap(Object.fromEntries(sorted.map(t => [
         t,
         Object.keys(varCount[t] ?? {}).sort((a, b) => varCount[t][b] - varCount[t][a])
       ])))
+      setPreciosMap(pm)
     })
   }, [])
 
@@ -84,8 +96,27 @@ export default function NuevoPedidoPage() {
     setSavingCliente(false)
   }
 
+  function buscarPrecio(tela: string, variante: string): string {
+    if (!form.cliente_id || !tela) return ''
+    const vNorm = variante && /^est/i.test(variante.trim()) ? 'Estampado' : variante
+    const precio = preciosMap[form.cliente_id]?.[tela]?.[vNorm]
+      ?? preciosMap[form.cliente_id]?.[tela]?.['']
+    return precio ? String(precio) : ''
+  }
+
   function setLinea(i: number, field: keyof Linea, value: string) {
-    setLineas(prev => prev.map((l, idx) => idx === i ? { ...l, [field]: value } : l))
+    setLineas(prev => prev.map((l, idx) => {
+      if (idx !== i) return l
+      const updated = { ...l, [field]: value }
+      // auto-rellenar precio cuando cambia tela o variante
+      if (field === 'tela' || field === 'variante') {
+        const tela = field === 'tela' ? value : l.tela
+        const variante = field === 'variante' ? value : l.variante
+        const precio = buscarPrecio(tela, variante)
+        if (precio) updated.precio = precio
+      }
+      return updated
+    }))
   }
 
   function toggleTipo(i: number) {
